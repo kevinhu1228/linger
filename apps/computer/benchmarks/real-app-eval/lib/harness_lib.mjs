@@ -614,7 +614,9 @@ export function scanCodexRolloutJsonl(jsonlPath, opts = {}) {
         toolName: name,
         args: parsedArgs,
         callId: p.call_id || "",
+        isError: false,
         resultPreview: "",
+        resultText: "",
       };
       summary.toolCalls.push(callRec);
       summary.totalToolCalls += 1;
@@ -698,10 +700,17 @@ export function scanCodexRolloutJsonl(jsonlPath, opts = {}) {
         typeof p.output === "string"
           ? p.output
           : JSON.stringify(p.output ?? p.tools ?? "");
+      const isErr =
+        p.is_error === true ||
+        /"isError"\s*:\s*true|\bERROR\b|COMPUTER_[A-Z_]+|BROWSER_[A-Z_]+|UI_NO_ACTION|UI_LOOP_GUARD/.test(
+          outStr,
+        );
       if (callInfo) {
         pendingById.delete(p.call_id);
         if (callInfo.callRec) {
+          callInfo.callRec.isError = isErr;
           callInfo.callRec.resultPreview = outStr.slice(0, 500);
+          callInfo.callRec.resultText = outStr.slice(0, 65_536);
         }
         if (validTs != null && callInfo.ts != null && validTs >= callInfo.ts) {
           summary.toolSpans.push({
@@ -712,11 +721,6 @@ export function scanCodexRolloutJsonl(jsonlPath, opts = {}) {
           });
         }
       }
-      const isErr =
-        p.is_error === true ||
-        /"isError"\s*:\s*true|\bERROR\b|COMPUTER_[A-Z_]+|BROWSER_[A-Z_]+|UI_NO_ACTION|UI_LOOP_GUARD/.test(
-          outStr,
-        );
       summary.outputs.push({ text: outStr, isError: isErr });
       if (isErr) {
         summary.failedCalls += 1;

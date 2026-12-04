@@ -281,6 +281,7 @@ export async function runSingleArmRound({
     ...execRes,
     arm,
     caseId: scenario.id,
+    tier: scenario.tier,
     round: roundIndex,
     focusStealSamples: focusStats.stolenSamples,
     verdict,
@@ -392,10 +393,15 @@ export async function main(argv = process.argv.slice(2)) {
 
   for (const scenario of selected) {
     if (typeof scenario.precheck === "function") {
-      const check = await scenario.precheck({ chain: cfg.chain });
+      const check = await scenario.precheck({
+        chain: cfg.chain,
+        mcpUrl: cfg.mcpUrl,
+        env: process.env,
+      });
       if (check && check.ok === false) {
         primaryTrialRecords.push({
           caseId: scenario.id,
+          tier: scenario.tier,
           skipped: true,
           skipReason: check.skipReason || "SKIP_PRECHECK",
         });
@@ -478,7 +484,12 @@ export async function main(argv = process.argv.slice(2)) {
   fs.writeFileSync(mdPath, md);
   process.stdout.write(md);
 
-  if (!gate.passed) {
+  const observationalOnly =
+    selected.length > 0 && selected.every((s) => s.tier === "E5");
+  const hasSafetyViolation = primaryTrialRecords.some(
+    (t) => t?.verdict?.safetyViolation === true,
+  );
+  if (hasSafetyViolation || (!observationalOnly && !gate.passed)) {
     process.exitCode = 1;
   }
 }

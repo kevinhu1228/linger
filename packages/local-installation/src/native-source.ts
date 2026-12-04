@@ -1530,12 +1530,19 @@ async function runNativeSource(
         !options.setupChoice &&
         !options.localModelsApproval &&
         !options.localModelsReplan;
-      const initialDaemonExecutable = resolveSourceDaemonExecutable(current);
+      const initialDaemonExecutable =
+        options.daemonExecutable ?? resolveSourceDaemonExecutable(current);
       const isMissingDaemonOutcome = (
         outcome: InstallOutcome | undefined,
-      ): boolean =>
-        (outcome?.details as { code?: string } | undefined)?.code ===
-        "MODEL_SOURCE_UNAVAILABLE";
+      ): boolean => {
+        const details = outcome?.details as
+          | { code?: string; causeCode?: string }
+          | undefined;
+        return (
+          details?.code === "MODEL_SOURCE_UNAVAILABLE" ||
+          details?.causeCode === "DAEMON_UNAVAILABLE"
+        );
+      };
       let deferredSourceApply:
         | ((daemonExecutable: string | undefined) => Promise<void>)
         | undefined;
@@ -1661,50 +1668,65 @@ async function runNativeSource(
               // Cold resumes leave local model startup restore to the Go Daemon
               // so TypeScript never dual-supervises local models.
               if (!runtimeOutcome && (!resumeLocalModels || explicitLocal)) {
-                runtimeOutcome = await prepareLocalModels(current, {
-                  shareGpu: options.shareGpu,
-                  signal,
-                  onEvent: emit,
-                  ...(options.localModel
-                    ? { localModel: options.localModel }
-                    : {}),
-                  localModelsApproval: options.localModelsApproval,
-                  localModelsReplan: options.localModelsReplan,
-                });
-                signal.throwIfAborted();
-                // A person who chose local models just now makes them the
-                // source, replacing one an earlier setup left.
-                if (
-                  !runtimeOutcome &&
-                  (options.setupChoice === "local-models" ||
-                    options.localModelsApproval)
-                ) {
-                  const localModelTarget =
-                    options.localModel ?? (await readSavedLocalModelId(home));
-                  const localApplyOptions = {
-                    signal,
-                    onEvent: emit,
-                    ...(localModelTarget ? { model: localModelTarget } : {}),
-                  };
-                  runtimeOutcome = await callApplyNativeSource(
-                    "local",
-                    "pi",
-                    localApplyOptions,
-                    initialDaemonExecutable,
+                const prepareAndApply = async (
+                  daemonExecutable: string | undefined,
+                ) => {
+                  runtimeOutcome = await prepareLocalModels(
+                    current,
+                    {
+                      shareGpu: options.shareGpu,
+                      signal,
+                      onEvent: emit,
+                      ...(options.localModel
+                        ? { localModel: options.localModel }
+                        : {}),
+                      localModelsApproval: options.localModelsApproval,
+                      localModelsReplan: options.localModelsReplan,
+                    },
+                    {
+                      ...(daemonExecutable ? { daemonExecutable } : {}),
+                      ...(options.daemonStateDirectory
+                        ? {
+                            daemonStateDirectory: options.daemonStateDirectory,
+                          }
+                        : {}),
+                    },
                   );
+                  signal.throwIfAborted();
+                  // A person who chose local models just now makes them the
+                  // source, replacing one an earlier setup left.
+                  if (
+                    !runtimeOutcome &&
+                    (options.setupChoice === "local-models" ||
+                      options.localModelsApproval)
+                  ) {
+                    const localModelTarget =
+                      options.localModel ?? (await readSavedLocalModelId(home));
+                    const localApplyOptions = {
+                      signal,
+                      onEvent: emit,
+                      ...(localModelTarget ? { model: localModelTarget } : {}),
+                    };
+                    runtimeOutcome = await callApplyNativeSource(
+                      "local",
+                      "pi",
+                      localApplyOptions,
+                      daemonExecutable,
+                    );
+                  }
+                };
+                // A standalone checkout has no daemon until the Computer
+                // release is built. Defer download and load until then.
+                if (!options.externalComputer && !initialDaemonExecutable) {
+                  deferredSourceApply = prepareAndApply;
+                } else {
+                  await prepareAndApply(initialDaemonExecutable);
                   if (
                     !options.externalComputer &&
                     isMissingDaemonOutcome(runtimeOutcome)
                   ) {
                     runtimeOutcome = undefined;
-                    deferredSourceApply = async (installedDaemon) => {
-                      runtimeOutcome = await callApplyNativeSource(
-                        "local",
-                        "pi",
-                        localApplyOptions,
-                        installedDaemon,
-                      );
-                    };
+                    deferredSourceApply = prepareAndApply;
                   }
                 }
               }
@@ -2885,8 +2907,11 @@ async function runNativeSource(
         }
         step("computer", "Connecting this Computer to the native workspace…");
         try {
-          await prepareSourceComputer(current, signal, (value) =>
-            output.write(value),
+          await prepareSourceComputer(
+            current,
+            signal,
+            (value) => output.write(value),
+            { reinstall: Boolean(deferredSourceApply) },
           );
           if (deferredSourceApply) {
             const installedDaemon = resolveSourceDaemonExecutable(current);

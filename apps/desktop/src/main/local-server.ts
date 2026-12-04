@@ -631,6 +631,11 @@ export function pollDelayMs(
 // The instance the desktop installs.
 export const LOCAL_INSTANCE = "desktop";
 
+function daemonStateDirArgs(daemonDirectory: string | undefined): string[] {
+  if (!daemonDirectory) return [];
+  return ["--daemon-state-dir", path.join(daemonDirectory, "state")];
+}
+
 export interface LegacyMigrationRun {
   code: number | null;
   output: string;
@@ -1656,6 +1661,7 @@ export class LocalServerModule implements Module {
         this.#installerScript(),
         "--home",
         home,
+        ...daemonStateDirArgs(this.#options.daemonDirectory),
         ...args,
       ],
       {
@@ -2113,6 +2119,7 @@ export class LocalServerModule implements Module {
           this.#installerScript(),
           "--home",
           this.#options.home,
+          ...daemonStateDirArgs(this.#options.daemonDirectory),
           "--inspect",
           "--inspect-target",
           targetHome,
@@ -4910,6 +4917,7 @@ export class LocalServerModule implements Module {
         this.#installerScript(),
         "--home",
         home,
+        ...daemonStateDirArgs(this.#options.daemonDirectory),
         "--source-repo",
         repo,
         "--external-computer",

@@ -10,6 +10,7 @@ vi.mock("./model-gateway.js", () => ({
 import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
 import {
+  chmod,
   cp,
   mkdir,
   mkdtemp,
@@ -6763,6 +6764,62 @@ test("cold resume waits boundedly on INSTANCE_BUSY until an in-flight stop relea
   await holder;
   const outcome = await resumed;
   expect(outcome.code).toBe(0);
+});
+
+test("standalone installer defers local model prepare until a current daemon exists", async () => {
+  const f = await fixture();
+  const callOrder: string[] = [];
+  const olderDaemon = path.join(f.home, "older-daemon");
+  await writeFile(olderDaemon, "");
+  await chmod(olderDaemon, 0o755);
+  let prepareAttempt = 0;
+  vi.mocked(prepareLocalModels).mockImplementation(async () => {
+    prepareAttempt += 1;
+    callOrder.push(`prepare-${prepareAttempt}`);
+    if (prepareAttempt === 1) {
+      return {
+        code: 4,
+        state: "action_required",
+        message: "The Computer daemon cannot prepare local models yet.",
+        details: {
+          code: "LOCAL_MODELS_UNAVAILABLE",
+          causeCode: "DAEMON_UNAVAILABLE",
+        },
+      };
+    }
+    return undefined;
+  });
+  vi.mocked(applyNativeSource).mockImplementation(async () => {
+    callOrder.push("apply");
+    return undefined;
+  });
+  vi.mocked(prepareSourceComputer).mockImplementation(async () => {
+    callOrder.push("prepareSourceComputer");
+  });
+
+  const outcome = await installNativeSource({
+    home: f.home,
+    repo: f.repo,
+    name: "native-flow-standalone-prepare",
+    setupChoice: "local-models",
+    daemonExecutable: olderDaemon,
+    signal: new AbortController().signal,
+    onEvent: () => {},
+  });
+
+  expect(outcome.code).toBe(0);
+  expect(callOrder).toEqual([
+    "prepare-1",
+    "prepareSourceComputer",
+    "prepare-2",
+    "apply",
+  ]);
+  expect(vi.mocked(prepareSourceComputer)).toHaveBeenCalledWith(
+    expect.anything(),
+    expect.anything(),
+    expect.any(Function),
+    { reinstall: true },
+  );
 });
 
 test("standalone installer defers model-source apply until after prepareSourceComputer installs the daemon", async () => {

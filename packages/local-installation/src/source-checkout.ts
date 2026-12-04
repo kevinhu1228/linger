@@ -93,6 +93,8 @@ export interface SourceInstallOptions {
         options: BackgroundVoiceToolsLaunchOptions,
       ) => BackgroundVoiceToolsHandle | undefined)
     | false;
+  daemonExecutable?: string;
+  daemonStateDirectory?: string;
   // Maximum milliseconds to wait for an in-flight operation (such as a detached
   // quit `--stop`) to release the instance lock before failing with INSTANCE_BUSY.
   // Defaults to 30 s on resume/update paths and 0 otherwise.
